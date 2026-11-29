@@ -54,6 +54,17 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
   // modo continuo: el celular corta en cada pausa y aquí se vuelve a poner a escuchar
   bool _continuo = false;
   String _escuchado = '';
+  // como Notas: iOS marca todo error como permanente (hasta "no oí nada" en una pausa);
+  // en vez de apagar se reintenta, y solo se para tras 20 fallos o 2 min sin palabras
+  static const _silencioMaxArmar = Duration(minutes: 2);
+  DateTime _ultimaPalabraArmar = DateTime.now();
+  int _fallosArmar = 0;
+  int _tramoArmar = 0; // para ignorar resultados de un tramo que ya se cerró
+  bool _reaperturaPendiente = false;
+  // lo provisional del tramo: si el celular corta sin resultado final, se aplica esto
+  String _parcialArmar = '';
+  // lo ya aplicado dentro del tramo (pedazos antes de una pausa), para no repetirlo en el final
+  String _yaDelTramoArmar = '';
   // lo último que se entendió, lo más nuevo arriba: "1 → D (antes A)"
   final List<({String texto, bool cambio})> _historial = [];
   final _notas = GlobalKey<NotasPageState>();
@@ -89,7 +100,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
         print('CHUMINO estado=$s');
         if (s == 'done' || s == 'notListening') {
           if (_continuo) {
-            Future.delayed(const Duration(milliseconds: 80), _escucharTramo);
+            _tramoArmarTerminado();
           } else {
             _notas.currentState?.tramoTerminado();
           }
@@ -100,7 +111,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
         print('CHUMINO error=${e.errorMsg} permanente=${e.permanent}');
         // grabando nota: las pausas provocan error_client al reanudar; Notas reintenta
         if (!_continuo && (_notas.currentState?.errorDeVoz(e.errorMsg) ?? false)) return;
-        if (e.permanent) {
+        if (_continuo && _errorDeVozArmar(e.errorMsg)) return;
+        if (e.permanent || _continuo) {
           setState(() => _continuo = false);
           WidgetChumino.microfonoLargo(false);
           _notas.currentState?.detener();
@@ -122,12 +134,69 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       _continuo = true;
       _escuchado = '';
     });
+    _ultimaPalabraArmar = DateTime.now();
+    _fallosArmar = 0;
+    _parcialArmar = '';
+    _yaDelTramoArmar = '';
     await WidgetChumino.microfonoLargo(true);
     _escucharTramo();
   }
 
+  /// Vuelve a abrir el micrófono de Armar una sola vez aunque lleguen varios avisos
+  /// (notListening + done + error); espera más cada vez que falla seguido.
+  void _reabrirArmar() {
+    if (_reaperturaPendiente) return;
+    _reaperturaPendiente = true;
+    final espera = _fallosArmar == 0 ? 80 : 400 * (1 + _fallosArmar.clamp(0, 6));
+    Future.delayed(Duration(milliseconds: espera), () {
+      _reaperturaPendiente = false;
+      _escucharTramo();
+    });
+  }
+
+  /// El celular cerró el tramo (pausa larga): aplicar lo que se oyó aunque no haya
+  /// llegado el resultado final, y volver a escuchar salvo 2 min de silencio.
+  void _tramoArmarTerminado() {
+    if (_voz.isListening) return; // aviso viejo: el siguiente tramo ya arrancó
+    _tramoArmar++;
+    final pendiente = _parcialArmar.trim();
+    _parcialArmar = '';
+    _yaDelTramoArmar = '';
+    if (pendiente.isNotEmpty) _aplicar(pendiente);
+    if (DateTime.now().difference(_ultimaPalabraArmar) > _silencioMaxArmar) {
+      _pararContinuo();
+      _avisar('Se paró solo: 2 min sin oír nada');
+      return;
+    }
+    _reabrirArmar();
+  }
+
+  /// Error del reconocedor en Armar: reintentar en vez de apagar. Devuelve si lo atendió.
+  bool _errorDeVozArmar(String error) {
+    // "no oí nada" en una pausa no es falla: de eso se encarga la regla de los 2 min
+    final silencio = error.contains('no_match') || error.contains('speech_timeout');
+    if (!silencio) _fallosArmar++;
+    print('CHUMINO armar reintento=$_fallosArmar por $error');
+    if (_fallosArmar > 20) return false; // algo de verdad anda mal: parar y avisar
+    _tramoArmarTerminado();
+    return true;
+  }
+
+  /// Tras una pausa el celular empieza otro pedazo dentro del mismo tramo y lo
+  /// provisional vuelve a empezar (misma regla que Notas).
+  bool _esOtroPedazo(String antes, String nuevo) {
+    final a = antes.trim().toLowerCase();
+    final n = nuevo.trim().toLowerCase();
+    if (a.isEmpty) return false;
+    if (n.isEmpty) return true;
+    final pa = a.split(RegExp(r'\s+')).first;
+    final pn = n.split(RegExp(r'\s+')).first;
+    return (pa != pn && n.length < a.length) || n.length + 15 < a.length;
+  }
+
   Future<void> _escucharTramo() async {
     if (!_continuo || _voz.isListening) return;
+    final tramo = _tramoArmar;
     await _voz.listen(
       listenOptions: SpeechListenOptions(
         localeId: 'es_MX',
@@ -137,8 +206,32 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
         listenMode: ListenMode.dictation,
       ),
       onResult: (r) {
-        setState(() => _escuchado = r.recognizedWords);
-        if (r.finalResult) _aplicar(r.recognizedWords);
+        if (!_continuo || tramo != _tramoArmar) return; // ya se aplicó como parcial
+        final nuevo = r.recognizedWords.trim();
+        if (nuevo.isNotEmpty) {
+          _ultimaPalabraArmar = DateTime.now();
+          _fallosArmar = 0;
+        }
+        setState(() => _escuchado = nuevo);
+        if (r.finalResult) {
+          // hay celulares que en el final repiten el tramo entero: quitar lo ya aplicado
+          var resto = nuevo;
+          final ya = _yaDelTramoArmar.trim();
+          if (ya.isNotEmpty && resto.toLowerCase().startsWith(ya.toLowerCase())) {
+            resto = resto.substring(ya.length).trim();
+          }
+          if (resto.isEmpty) resto = _parcialArmar.trim();
+          _parcialArmar = '';
+          _yaDelTramoArmar = '';
+          _tramoArmar++; // lo que llegue después de este tramo ya no cuenta
+          if (resto.isNotEmpty) _aplicar(resto);
+        } else {
+          if (_esOtroPedazo(_parcialArmar, nuevo)) {
+            _aplicar(_parcialArmar.trim());
+            _yaDelTramoArmar = '$_yaDelTramoArmar ${_parcialArmar.trim()}';
+          }
+          _parcialArmar = nuevo;
+        }
       },
     );
   }
