@@ -1,5 +1,5 @@
 # Chumino (agrupa_paquetes_app) en Codemagic, solo iOS. Grupo de variables de ESTA app:
-#   ios-signing → CM_CERTIFICATE, CM_CERTIFICATE_PASSWORD, CM_PROVISIONING_PROFILE (perfil "chumino_appstore"
+#   ios-signing → CM_CERTIFICATE, CM_CERTIFICATE_PASSWORD, CM_PROVISIONING_PROFILE (perfil "chumino_appstore.mobileprovision"
 #                 de cloud.huitzil.agrupaPaquetes; el nombre debe coincidir con ios/ExportOptions.plist)
 #                 + APP_STORE_CONNECT_PRIVATE_KEY, APP_STORE_CONNECT_KEY_IDENTIFIER, APP_STORE_CONNECT_ISSUER_ID
 workflows:
