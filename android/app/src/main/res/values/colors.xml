@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Ámbar del canario (ícono 2026-11-19) -->
+    <color name="fondo_icono_chumino">#000000</color>
+    <color name="amarillo_chumino">#F2A900</color>
+    <color name="tinta_chumino">#1C1E22</color>
+    <color name="pico_chumino">#B86800</color>
+</resources>

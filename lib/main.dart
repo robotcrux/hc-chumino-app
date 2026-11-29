@@ -1,0 +1,446 @@
+import 'package:flutter/material.dart';
+import 'package:speech_to_text/speech_to_text.dart';
+
+import 'almacen.dart';
+import 'carga_screen.dart';
+import 'chumino_page.dart';
+import 'config_page.dart';
+import 'interprete.dart';
+import 'notas_page.dart';
+import 'tema.dart';
+import 'widget_chumino.dart';
+
+void main() {
+  final almacen = Almacen();
+  // Primero la pantalla amarilla de "CARGANDO"; al terminar se cambia por la app
+  runApp(MaterialApp(
+    debugShowCheckedModeBanner: false,
+    home: CargaScreen(
+      cargar: almacen.cargar,
+      alTerminar: () => runApp(ChuminoApp(almacen: almacen)),
+    ),
+  ));
+}
+
+class ChuminoApp extends StatelessWidget {
+  final Almacen almacen;
+  const ChuminoApp({super.key, required this.almacen});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Chumino',
+      debugShowCheckedModeBanner: false,
+      theme: Tema.claro,
+      home: Inicio(almacen: almacen),
+    );
+  }
+}
+
+class Inicio extends StatefulWidget {
+  final Almacen almacen;
+  const Inicio({super.key, required this.almacen});
+
+  @override
+  State<Inicio> createState() => _InicioState();
+}
+
+class _InicioState extends State<Inicio> with WidgetsBindingObserver {
+  late final _almacen = widget.almacen;
+  final _voz = SpeechToText();
+  final _texto = TextEditingController();
+  int _pestana = 0;
+  bool _vozLista = false;
+  // modo continuo: el celular corta en cada pausa y aquí se vuelve a poner a escuchar
+  bool _continuo = false;
+  String _escuchado = '';
+  // lo último que se entendió, lo más nuevo arriba: "1 → D (antes A)"
+  final List<({String texto, bool cambio})> _historial = [];
+  final _notas = GlobalKey<NotasPageState>();
+
+  @override
+  void initState() {
+    super.initState();
+    _almacen.addListener(() => setState(() {}));
+    WidgetsBinding.instance.addObserver(this);
+    _iniciarVoz();
+    WidgetChumino.actualizar();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState estado) {
+    // en el widget pudieron cambiar grupos, artículos o el armado
+    if (estado == AppLifecycleState.resumed) _almacen.recargar();
+    // fuera de la app Android deja de escuchar: se apaga y se regresa el sonido
+    if (estado == AppLifecycleState.paused && _continuo) _pararContinuo();
+  }
+
+  Future<void> _pararContinuo() async {
+    setState(() => _continuo = false);
+    await _voz.stop();
+    // un momento más en silencio para que tampoco suene el bip de cierre
+    await Future.delayed(const Duration(milliseconds: 800));
+    if (!_continuo) WidgetChumino.microfonoLargo(false);
+  }
+
+  Future<void> _iniciarVoz() async {
+    final ok = await _voz.initialize(
+      onStatus: (s) {
+        print('CHUMINO estado=$s');
+        if (s == 'done' || s == 'notListening') {
+          if (_continuo) {
+            Future.delayed(const Duration(milliseconds: 80), _escucharTramo);
+          } else {
+            _notas.currentState?.tramoTerminado();
+          }
+          setState(() {});
+        }
+      },
+      onError: (e) {
+        print('CHUMINO error=${e.errorMsg} permanente=${e.permanent}');
+        // grabando nota: las pausas provocan error_client al reanudar; Notas reintenta
+        if (!_continuo && (_notas.currentState?.errorDeVoz(e.errorMsg) ?? false)) return;
+        if (e.permanent) {
+          setState(() => _continuo = false);
+          WidgetChumino.microfonoLargo(false);
+          _notas.currentState?.detener();
+          _avisar('Error de voz: ${e.errorMsg}');
+        }
+      },
+    );
+    setState(() => _vozLista = ok);
+  }
+
+  Future<void> _alternarVoz() async {
+    if (_continuo) {
+      await _pararContinuo();
+      return;
+    }
+    // si Notas está grabando, suelta el micrófono
+    await _notas.currentState?.detener();
+    setState(() {
+      _continuo = true;
+      _escuchado = '';
+    });
+    await WidgetChumino.microfonoLargo(true);
+    _escucharTramo();
+  }
+
+  Future<void> _escucharTramo() async {
+    if (!_continuo || _voz.isListening) return;
+    await _voz.listen(
+      listenOptions: SpeechListenOptions(
+        localeId: 'es_MX',
+        listenFor: const Duration(minutes: 5),
+        pauseFor: const Duration(seconds: 5),
+        partialResults: true,
+        listenMode: ListenMode.dictation,
+      ),
+      onResult: (r) {
+        setState(() => _escuchado = r.recognizedWords);
+        if (r.finalResult) _aplicar(r.recognizedWords);
+      },
+    );
+  }
+
+  void _aplicar(String frase) {
+    final todos = interpretar(frase, _almacen.grupos);
+    final fuera = todos.keys.where((a) => a < 1 || a > _almacen.articulos).toList();
+    final validos = Map.of(todos)..removeWhere((a, _) => fuera.contains(a));
+    if (validos.isNotEmpty) {
+      final antes = Map.of(_almacen.armado);
+      setState(() {
+        for (final e in validos.entries) {
+          final previo = antes[e.key];
+          final cambio = previo != null && previo != e.value;
+          _historial.insert(0, (
+            texto: '${e.key} → ${e.value}${cambio ? '  (antes $previo)' : ''}',
+            cambio: cambio,
+          ));
+        }
+        if (_historial.length > 30) _historial.removeRange(30, _historial.length);
+      });
+      _almacen.asignar(validos);
+    }
+    if (todos.isEmpty) {
+      _avisar('No entendí: "$frase"');
+    } else {
+      final ok = validos.entries.map((e) => '${e.key}-${e.value}').join('  ');
+      final mal = fuera.isEmpty
+          ? ''
+          : '\nNo existen: ${fuera.join(', ')} (máx ${_almacen.articulos})';
+      _avisar('$ok$mal');
+    }
+  }
+
+  void _avisar(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  void _confirmar(String titulo, String boton, VoidCallback accion) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(titulo),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('No')),
+          FilledButton(
+            onPressed: () {
+              accion();
+              Navigator.pop(ctx);
+            },
+            child: Text(boton),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _random() {
+    if (_almacen.armado.isEmpty) {
+      _almacen.aleatorio();
+    } else {
+      _confirmar('¿Reemplazar el armado con uno al azar?', 'Sí', _almacen.aleatorio);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final armar = _pestana == 1;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(const ['Chumino', 'Armar', 'Ordena', 'Notas'][_pestana]),
+        actions: [
+          if (armar) ...[
+            IconButton(
+              tooltip: 'Limpiar',
+              icon: const Icon(Icons.delete_sweep),
+              onPressed: _almacen.armado.isEmpty
+                  ? null
+                  : () => _confirmar('¿Borrar todo el armado?', 'Sí, borrar',
+                      () {
+                        _almacen.limpiar();
+                        setState(_historial.clear);
+                      }),
+            ),
+            IconButton(
+              tooltip: 'Random',
+              icon: const Icon(Icons.shuffle),
+              onPressed: _random,
+            ),
+          ],
+          IconButton(
+            tooltip: 'Configuración',
+            icon: const Icon(Icons.settings),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => ConfigPage(almacen: _almacen)),
+            ),
+          ),
+        ],
+      ),
+      body: IndexedStack(
+        index: _pestana,
+        children: [
+          const ChuminoPage(),
+          _vistaArmar(),
+          _vistaOrdena(),
+          NotasPage(
+            key: _notas,
+            voz: _voz,
+            vozLista: _vozLista,
+            antesDeGrabar: () {
+              if (!_continuo) return;
+              setState(() => _continuo = false);
+              _voz.stop();
+              WidgetChumino.microfonoLargo(false);
+            },
+          ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _pestana,
+        onDestinationSelected: (i) => setState(() => _pestana = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.egg), label: 'Chumino'),
+          NavigationDestination(icon: Icon(Icons.mic), label: 'Armar'),
+          NavigationDestination(icon: Icon(Icons.list), label: 'Ordena'),
+          NavigationDestination(icon: Icon(Icons.menu_book), label: 'Notas'),
+        ],
+      ),
+    );
+  }
+
+  Widget _vistaArmar() {
+    return Column(
+      children: [
+        Expanded(
+          child: GridView.count(
+            crossAxisCount: 2,
+            padding: const EdgeInsets.all(8),
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+            childAspectRatio: 0.85,
+            children: [for (final g in _almacen.grupos) _tarjetaGrupo(g)],
+          ),
+        ),
+        if (_almacen.armado.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Text('Aprieta el micrófono y dicta:\n"1 al A, 2 al D, 5 C"',
+                textAlign: TextAlign.center),
+          ),
+        if (_historial.isNotEmpty) _vistaHistorial(),
+        if (_escuchado.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text('"$_escuchado"',
+                style: const TextStyle(fontStyle: FontStyle.italic)),
+          ),
+        // para probar sin micrófono: escribir "1 a, 2 d, 5 c"
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _texto,
+                  decoration: const InputDecoration(
+                    hintText: 'o escribe: 1 a, 2 d, 5 c',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                  onSubmitted: (v) {
+                    _aplicar(v);
+                    _texto.clear();
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              SizedBox(
+                width: 72,
+                height: 72,
+                child: FloatingActionButton(
+                  heroTag: null,
+                  backgroundColor: _continuo ? Tema.rojo : null,
+                  foregroundColor: _continuo ? Colors.white : null,
+                  onPressed: _vozLista ? _alternarVoz : null,
+                  child: Icon(_continuo ? Icons.stop : Icons.mic, size: 38),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Últimas asignaciones entendidas; las correcciones salen resaltadas.
+  Widget _vistaHistorial() {
+    return Container(
+      height: 74,
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.black12),
+      ),
+      child: ListView.builder(
+        padding: EdgeInsets.zero,
+        itemCount: _historial.length,
+        itemBuilder: (_, i) {
+          final h = _historial[i];
+          return Text(
+            h.texto,
+            style: TextStyle(
+              fontSize: i == 0 ? 20 : 15,
+              fontWeight: i == 0 || h.cambio ? FontWeight.bold : FontWeight.normal,
+              color: h.cambio ? Tema.pico : (i == 0 ? Tema.tinta : Colors.black54),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _vistaOrdena() {
+    final lista = _almacen.ordenados;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Text('${lista.length} de ${_almacen.articulos} artículos',
+              style: const TextStyle(color: Colors.grey)),
+        ),
+        Expanded(
+          child: lista.isEmpty
+              ? const Center(
+                  child: Text('Todavía no hay artículos armados.\nDíctalos en Armar.',
+                      textAlign: TextAlign.center))
+              : ListView.builder(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  itemCount: lista.length,
+                  itemBuilder: (_, i) {
+                    final a = lista[i];
+                    final g = _almacen.armado[a]!;
+                    return Card(
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: _almacen.color(g),
+                          child: Text(g.substring(0, 1),
+                              style: const TextStyle(color: Colors.white)),
+                        ),
+                        title: Text('$a - $g',
+                            style: const TextStyle(
+                                fontSize: 24, fontWeight: FontWeight.bold)),
+                        trailing: FilledButton(
+                          onPressed: () => _almacen.listo(a),
+                          child: const Text('Listo'),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _tarjetaGrupo(String g) {
+    final articulos = _almacen.articulosDe(g);
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            color: _almacen.color(g),
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+              '$g  (${articulos.length})',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(6),
+              child: Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  for (final a in articulos)
+                    Chip(label: Text('$a', style: const TextStyle(fontSize: 18))),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

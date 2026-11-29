@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arranque nativo en el carbón del tema, igual que la pantalla de CARGANDO -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/tinta_chumino" />
+</layer-list>
