@@ -57,7 +57,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
   bool _vozLista = false;
   // modo continuo: el celular corta en cada pausa y aquí se vuelve a poner a escuchar
   bool _continuo = false;
-  String _escuchado = '';
+  // Armar graba todo de corrido en la caja de texto (● / ■) y el botón Chumino lo reparte
+  String _dictado = ''; // lo ya cerrado por el reconocedor; la caja muestra esto + lo provisional
   // como Notas: iOS marca todo error como permanente (hasta "no oí nada" en una pausa);
   // en vez de apagar se reintenta, y solo se para tras 20 fallos o 2 min sin palabras
   static const _silencioMaxArmar = Duration(minutes: 2);
@@ -97,6 +98,11 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
   }
 
   Future<void> _pararContinuo() async {
+    // lo provisional se queda en la caja; lo que llegue tarde de este tramo ya no cuenta
+    _tramoArmar++;
+    _anotar(_parcialArmar);
+    _parcialArmar = '';
+    _yaDelTramoArmar = '';
     setState(() => _continuo = false);
     await _voz.stop();
     // un momento más en silencio para que tampoco suene el bip de cierre
@@ -140,10 +146,9 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     }
     // si Notas está grabando, suelta el micrófono
     await _notas.currentState?.detener();
-    setState(() {
-      _continuo = true;
-      _escuchado = '';
-    });
+    // se sigue sobre lo que ya hay en la caja (se puede grabar en varias tandas)
+    _dictado = _texto.text.trim();
+    setState(() => _continuo = true);
     _ultimaPalabraArmar = DateTime.now();
     _fallosArmar = 0;
     _parcialArmar = '';
@@ -172,7 +177,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     final pendiente = _parcialArmar.trim();
     _parcialArmar = '';
     _yaDelTramoArmar = '';
-    if (pendiente.isNotEmpty) _aplicar(pendiente);
+    if (pendiente.isNotEmpty) _anotar(pendiente);
     if (DateTime.now().difference(_ultimaPalabraArmar) > _silencioMaxArmar) {
       _pararContinuo();
       _avisar('Se paró solo: 2 min sin oír nada');
@@ -232,7 +237,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       listenOptions: SpeechListenOptions(
         localeId: 'es_MX',
         listenFor: const Duration(minutes: 5),
-        pauseFor: const Duration(seconds: 5),
+        // en iOS el plugin junta lo de antes y después de cada pausa: cortar poco
+        pauseFor: Duration(seconds: Platform.isIOS ? 25 : 8),
         partialResults: true,
         listenMode: ListenMode.dictation,
       ),
@@ -243,7 +249,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
           _ultimaPalabraArmar = DateTime.now();
           _fallosArmar = 0;
         }
-        setState(() => _escuchado = nuevo);
+        if (!r.finalResult) _mostrarDictado(nuevo);
         if (r.finalResult) {
           // hay celulares que en el final repiten el tramo entero: quitar lo ya aplicado
           var resto = nuevo;
@@ -255,11 +261,11 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
           _parcialArmar = '';
           _yaDelTramoArmar = '';
           _tramoArmar++; // lo que llegue después de este tramo ya no cuenta
-          if (resto.isNotEmpty) _aplicar(resto);
+          if (resto.isNotEmpty) _anotar(resto);
         } else {
           // solo Android: en iOS el plugin ya junta los pedazos y esto aplicaba doble
           if (!Platform.isIOS && _esOtroPedazo(_parcialArmar, nuevo)) {
-            _aplicar(_parcialArmar.trim());
+            _anotar(_parcialArmar.trim());
             _yaDelTramoArmar = '$_yaDelTramoArmar ${_parcialArmar.trim()}';
           }
           _parcialArmar = nuevo;
@@ -268,7 +274,37 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     );
   }
 
-  void _aplicar(String frase) {
+  /// Lo grabado o escrito pasa a la caja de texto (todavía no se reparte).
+  void _anotar(String x) {
+    x = x.trim();
+    if (x.isEmpty) return;
+    _dictado = _dictado.isEmpty ? x : '$_dictado $x';
+    _mostrarDictado('');
+  }
+
+  void _mostrarDictado(String provisional) {
+    final t = [_dictado, provisional.trim()].where((e) => e.isNotEmpty).join(' ');
+    _texto.value = TextEditingValue(
+        text: t, selection: TextSelection.collapsed(offset: t.length));
+  }
+
+  /// Botón Chumino: lee todo lo de la caja y lo reparte de una vez. Si hubo un error
+  /// el texto se queda para corregirlo; si no, se limpia.
+  Future<void> _repartir() async {
+    if (_continuo) await _pararContinuo();
+    final t = _texto.text.trim();
+    if (t.isEmpty) {
+      _avisar('No hay nada que repartir: graba ● o escribe');
+      return;
+    }
+    if (_aplicar(t)) {
+      _texto.clear();
+      _dictado = '';
+    }
+  }
+
+  /// Devuelve si todo se entendió.
+  bool _aplicar(String frase) {
     final r = interpretar(frase, _almacen.grupos);
     final todos = r.asignaciones;
     final fuera = todos.keys.where((a) => a < 1 || a > _almacen.articulos).toList();
@@ -301,6 +337,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       final omitido = r.error ? '\nUna parte no se registró (número después de "al")' : '';
       _avisar('$ok$mal$omitido');
     }
+    return !(todos.isEmpty || r.error || fuera.isNotEmpty);
   }
 
   /// Destello rojo + tu-tú: para darse cuenta de la equivocación sin ver el texto.
@@ -452,50 +489,75 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
         if (_almacen.armado.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),
-            child: Text('Aprieta el micrófono y dicta:\n"1 al A, 2 al D, 5 C"',
+            child: Text('Aprieta ●, dicta todo y aprieta ■.\nLuego Chumino lo reparte: "1 al A, 2 al D, 5 C"',
                 textAlign: TextAlign.center),
           ),
         if (_historial.isNotEmpty) _vistaHistorial(),
-        if (_escuchado.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text('"$_escuchado"',
-                style: const TextStyle(fontStyle: FontStyle.italic)),
-          ),
-        // para probar sin micrófono: escribir "1 a, 2 d, 5 c"
+        // caja con lo grabado (se puede corregir a mano) + ● grabar / ■ parar + Chumino
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(
                 child: TextField(
                   controller: _texto,
-                  decoration: const InputDecoration(
-                    hintText: 'o escribe: 1 a, 2 d, 5 c',
+                  readOnly: _continuo,
+                  minLines: 1,
+                  maxLines: 5,
+                  textInputAction: TextInputAction.done,
+                  decoration: InputDecoration(
+                    hintText: _continuo ? 'Escuchando…' : 'Graba ● o escribe: 1 a, 2 d, 5 c',
                     isDense: true,
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
                   ),
-                  onSubmitted: (v) {
-                    _aplicar(v);
-                    _texto.clear();
-                  },
+                  onSubmitted: (_) => _repartir(),
                 ),
               ),
-              const SizedBox(width: 12),
-              SizedBox(
-                width: 72,
-                height: 72,
-                child: FloatingActionButton(
-                  heroTag: null,
-                  backgroundColor: _continuo ? Tema.rojo : null,
-                  foregroundColor: _continuo ? Colors.white : null,
-                  onPressed: _vozLista ? _alternarVoz : null,
-                  child: Icon(_continuo ? Icons.stop : Icons.mic, size: 38),
-                ),
+              const SizedBox(width: 10),
+              _botonArmar(
+                etiqueta: _continuo ? 'Parar' : 'Grabar',
+                icono: _continuo ? Icons.stop : Icons.fiber_manual_record,
+                fondo: _continuo ? Tema.rojo : null,
+                color: _continuo ? Colors.white : Tema.rojo,
+                accion: _vozLista ? _alternarVoz : null,
+              ),
+              const SizedBox(width: 8),
+              _botonArmar(
+                etiqueta: 'Chumino',
+                icono: Icons.egg,
+                accion: _repartir,
               ),
             ],
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _botonArmar({
+    required String etiqueta,
+    required IconData icono,
+    Color? fondo,
+    Color? color,
+    VoidCallback? accion,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 60,
+          height: 60,
+          child: FloatingActionButton(
+            heroTag: null,
+            backgroundColor: fondo,
+            foregroundColor: color,
+            onPressed: accion,
+            child: Icon(icono, size: 34),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(etiqueta, style: const TextStyle(fontSize: 12)),
       ],
     );
   }
