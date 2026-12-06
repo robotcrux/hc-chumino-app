@@ -307,7 +307,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
   bool _aplicar(String frase) {
     final r = interpretar(frase, _almacen.grupos);
     final todos = r.asignaciones;
-    final fuera = todos.keys.where((a) => a < 1 || a > _almacen.articulos).toList();
+    // sin tope de artículos (crece con lo dictado); solo el 0 o algo absurdo no existe
+    final fuera = todos.keys.where((a) => a < 1 || a > 999).toList();
     final validos = Map.of(todos)..removeWhere((a, _) => fuera.contains(a));
     if (validos.isNotEmpty) {
       final antes = Map.of(_almacen.armado);
@@ -333,7 +334,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       final ok = validos.entries.map((e) => '${e.key}-${e.value}').join('  ');
       final mal = fuera.isEmpty
           ? ''
-          : '\nNo existen: ${fuera.join(', ')} (máx ${_almacen.articulos})';
+          : '\nNo existen: ${fuera.join(', ')}';
       final omitido = r.error ? '\nUna parte no se registró (número después de "al")' : '';
       _avisar('$ok$mal$omitido');
     }
@@ -597,7 +598,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       children: [
         Padding(
           padding: const EdgeInsets.all(8),
-          child: Text('${lista.length} de ${_almacen.articulos} artículos',
+          child: Text('${lista.length} artículos por ordenar',
               style: const TextStyle(color: Colors.grey)),
         ),
         Expanded(

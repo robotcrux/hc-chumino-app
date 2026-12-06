@@ -70,6 +70,10 @@ class Almacen extends ChangeNotifier {
 
   void asignar(Map<int, String> nuevos) {
     armado.addAll(nuevos);
+    // ya no se configura cuántos artículos hay: crece solo con el número más alto dictado
+    for (final a in nuevos.keys) {
+      if (a > articulos) articulos = a;
+    }
     _guardar();
   }
 
@@ -92,10 +96,9 @@ class Almacen extends ChangeNotifier {
     _guardar();
   }
 
-  void configurar(List<String> nuevosGrupos, int nuevosArticulos) {
+  void configurar(List<String> nuevosGrupos) {
     grupos = nuevosGrupos;
-    articulos = nuevosArticulos;
-    armado.removeWhere((a, g) => a > articulos || !grupos.contains(g));
+    armado.removeWhere((a, g) => !grupos.contains(g));
     _guardar();
   }
 }

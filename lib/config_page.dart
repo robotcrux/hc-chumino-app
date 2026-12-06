@@ -13,8 +13,6 @@ class ConfigPage extends StatefulWidget {
 
 class _ConfigPageState extends State<ConfigPage> {
   late final List<String> _grupos = [...widget.almacen.grupos];
-  late final _articulos =
-      TextEditingController(text: '${widget.almacen.articulos}');
   final _nuevo = TextEditingController();
 
   void _agregar(String nombre) {
@@ -32,13 +30,12 @@ class _ConfigPageState extends State<ConfigPage> {
   }
 
   void _guardar() {
-    final n = int.tryParse(_articulos.text.trim());
-    if (n == null || n < 1 || _grupos.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Pon al menos 1 artículo y 1 grupo')));
+    if (_grupos.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Pon al menos 1 grupo')));
       return;
     }
-    widget.almacen.configurar(_grupos, n);
+    widget.almacen.configurar(_grupos);
     Navigator.pop(context);
   }
 
@@ -54,16 +51,6 @@ class _ConfigPageState extends State<ConfigPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          TextField(
-            controller: _articulos,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Número de artículos',
-              helperText: 'Random arma del 1 a este número',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 24),
           Text('Grupos (${_grupos.length})',
               style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
