@@ -164,7 +164,9 @@ class NotasPageState extends State<NotasPage> {
   /// intentar (lo normal es error_client al reanudar tras una pausa). Devuelve si lo atendió.
   bool errorDeVoz(String error) {
     if (!_grabando) return false;
-    _fallos++;
+    // "no oí nada" (iOS lo manda en cada pausa) no es falla: de eso se encarga la regla de 2 min
+    final silencio = error.contains('no_match') || error.contains('speech_timeout');
+    if (!silencio) _fallos++;
     print('CHUMINO reintento=$_fallos por $error');
     if (_fallos > 20) return false; // algo de verdad anda mal: dejar que pare y avise
     if (!widget.voz.isListening) {
@@ -214,7 +216,9 @@ class NotasPageState extends State<NotasPage> {
       listenOptions: SpeechListenOptions(
         localeId: _idioma == 'es' ? 'es_MX' : 'en_US',
         listenFor: const Duration(minutes: 5),
-        pauseFor: const Duration(seconds: 8),
+        // en iOS el plugin junta lo de antes y después de cada pausa en el mismo tramo:
+        // conviene cortar poco, porque cada vuelta a abrir el micrófono se come palabras
+        pauseFor: Duration(seconds: Platform.isIOS ? 25 : 8),
         partialResults: true,
         listenMode: ListenMode.dictation,
       ),
@@ -248,7 +252,8 @@ class NotasPageState extends State<NotasPage> {
           } else {
             // tras una pausa el celular empieza otro pedazo en el mismo tramo y el texto
             // provisional vuelve a empezar de cero: guardar el pedazo anterior antes de taparlo
-            if (_esOtroPedazo(_parcial, nuevo)) {
+            // (solo Android: en iOS el texto ya viene completo y esta regla lo duplicaba)
+            if (!Platform.isIOS && _esOtroPedazo(_parcial, nuevo)) {
               _sumar(_parcial);
               _yaDelTramo = '$_yaDelTramo ${_parcial.trim()}';
             }

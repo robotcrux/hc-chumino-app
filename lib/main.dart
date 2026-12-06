@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -226,7 +228,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
           _tramoArmar++; // lo que llegue después de este tramo ya no cuenta
           if (resto.isNotEmpty) _aplicar(resto);
         } else {
-          if (_esOtroPedazo(_parcialArmar, nuevo)) {
+          // solo Android: en iOS el plugin ya junta los pedazos y esto aplicaba doble
+          if (!Platform.isIOS && _esOtroPedazo(_parcialArmar, nuevo)) {
             _aplicar(_parcialArmar.trim());
             _yaDelTramoArmar = '$_yaDelTramoArmar ${_parcialArmar.trim()}';
           }
