@@ -55,6 +55,9 @@ Map<String, String> _vocabulario(List<String> grupos) {
   return voc;
 }
 
+// cómo puede escribir el dictado la palabra "check" (sin acentos)
+const _cierres = {'check', 'chek', 'chec', 'cheque', 'checke', 'chequ', 'checks'};
+
 Map<int, String> interpretar(String frase, List<String> grupos) {
   final voc = _vocabulario(grupos);
   var limpia = sinAcentos(frase)
@@ -79,6 +82,13 @@ Map<int, String> interpretar(String frase, List<String> grupos) {
   final tokens = limpia.split(' ').where((t) => t.isNotEmpty).toList();
   for (var i = 0; i < tokens.length; i++) {
     final t = tokens[i];
+    // "check" cierra la asignación: así "5 check 6 al be" no se junta en 56
+    if (_cierres.contains(t)) {
+      cerrar();
+      articulo = null;
+      grupo = null;
+      continue;
+    }
     final n = int.tryParse(t) ?? _numeros[t];
     if (n != null) {
       cerrar();

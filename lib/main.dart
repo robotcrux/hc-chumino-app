@@ -489,7 +489,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
         if (_almacen.armado.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),
-            child: Text('Aprieta ●, dicta todo y aprieta ■.\nLuego Chumino lo reparte: "1 al A, 2 al D, 5 C"',
+            child: Text('Aprieta ●, dicta todo y aprieta ■.\nLuego Chumino lo reparte: "1 al A check, 2 al D check"',
                 textAlign: TextAlign.center),
           ),
         if (_historial.isNotEmpty) _vistaHistorial(),
