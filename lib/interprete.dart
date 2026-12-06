@@ -62,6 +62,12 @@ Map<int, String> interpretar(String frase, List<String> grupos) {
       .replaceAllMapped(RegExp(r'(\d)([a-zñ])'), (m) => '${m[1]} ${m[2]}')
       .replaceAllMapped(RegExp(r'([a-zñ])(\d)'), (m) => '${m[1]} ${m[2]}')
       .replaceAll(RegExp(r'[^\w\dñ]+'), ' ');
+  // el iPhone oye "al ce" como "al seis"/"al 6": tras "al", "a la" o "a" un número
+  // no tiene sentido (los artículos van a grupos), así que es la C
+  if (voc.containsKey('ce')) {
+    limpia = limpia.replaceAllMapped(
+        RegExp(r'\b(al|a la|a) (seis|6)\b'), (m) => '${m[1]} ce');
+  }
   // "treinta y cinco" -> 35
   limpia = limpia.replaceAllMapped(
       RegExp(r'\b(treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa) y '
