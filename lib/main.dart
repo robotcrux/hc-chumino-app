@@ -477,6 +477,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
   Widget _vistaArmar() {
     return Column(
       children: [
+        _deckSinAsignar(),
         Expanded(
           child: GridView.count(
             crossAxisCount: 2,
@@ -635,10 +636,91 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     );
   }
 
+  /// Asignación a mano (arrastrando un paquete a un grupo), con su renglón en el historial.
+  void _mover(int a, String g) {
+    final previo = _almacen.armado[a];
+    if (previo == g) return;
+    setState(() {
+      _historial.insert(0, (
+        texto: '$a → $g${previo != null ? '  (antes $previo)' : ''}  ✋',
+        cambio: previo != null,
+      ));
+      if (_historial.length > 30) _historial.removeRange(30, _historial.length);
+    });
+    _almacen.asignar({a: g});
+  }
+
+  /// Un paquete que se arrastra: mantener presionado y llevarlo a otro grupo o al deck.
+  Widget _paquete(int a, Color? color) {
+    final chip = Chip(
+      label: Text('$a',
+          style: TextStyle(fontSize: 18, color: color == null ? null : Colors.white)),
+      backgroundColor: color,
+    );
+    return LongPressDraggable<int>(
+      data: a,
+      delay: const Duration(milliseconds: 250),
+      hapticFeedbackOnStart: true,
+      feedback: Material(color: Colors.transparent, child: Transform.scale(scale: 1.3, child: chip)),
+      childWhenDragging: Opacity(opacity: 0.3, child: chip),
+      child: chip,
+    );
+  }
+
+  /// Deck de arriba: los números que faltan (del 1 al más alto dictado) y no están en
+  /// ningún grupo. También recibe paquetes para sacarlos de su grupo.
+  Widget _deckSinAsignar() {
+    final faltan = _almacen.sinAsignar;
+    return DragTarget<int>(
+      onWillAcceptWithDetails: (d) => _almacen.armado.containsKey(d.data),
+      onAcceptWithDetails: (d) => _almacen.quitar(d.data),
+      builder: (context, candidatos, _) {
+        if (faltan.isEmpty && candidatos.isEmpty) return const SizedBox.shrink();
+        return Container(
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: Tema.rojo.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+                color: Tema.rojo, width: candidatos.isEmpty ? 1 : 3),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Sin asignar (${faltan.length}) — arrástralos a su grupo',
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 4),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 96),
+                child: SingleChildScrollView(
+                  child: Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: [for (final a in faltan) _paquete(a, Tema.rojo)],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _tarjetaGrupo(String g) {
     final articulos = _almacen.articulosDe(g);
-    return Card(
+    return DragTarget<int>(
+      onWillAcceptWithDetails: (d) => _almacen.armado[d.data] != g,
+      onAcceptWithDetails: (d) => _mover(d.data, g),
+      builder: (context, candidatos, _) => Card(
       clipBehavior: Clip.antiAlias,
+      shape: candidatos.isEmpty
+          ? null
+          : RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: _almacen.color(g), width: 4)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -659,13 +741,13 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
                 spacing: 4,
                 runSpacing: 4,
                 children: [
-                  for (final a in articulos)
-                    Chip(label: Text('$a', style: const TextStyle(fontSize: 18))),
+                  for (final a in articulos) _paquete(a, null),
                 ],
               ),
             ),
           ),
         ],
+      ),
       ),
     );
   }
