@@ -2,6 +2,7 @@
 // "1 al a 2 al d 5 c"  /  "uno a la a, dos a la de, cinco ce"  ->  {1: A, 2: D, 5: C}
 // Regla: tras cada número, la ÚLTIMA palabra que sea grupo antes del siguiente
 // número es su grupo (así "a la a" o "al a" no confunden la preposición con el grupo A).
+// Varios números antes del grupo van todos a ese grupo: "1, 2, 3 al A check".
 
 const _numeros = {
   'cero': 0, 'uno': 1, 'una': 1, 'un': 1, 'dos': 2, 'tres': 3, 'cuatro': 4,
@@ -72,11 +73,19 @@ Map<int, String> interpretar(String frase, List<String> grupos) {
       (m) => '${_numeros[m[1]]! + _numeros[m[2]]!}');
 
   final resultado = <int, String>{};
-  int? articulo;
+  // varios números seguidos esperan juntos a su grupo: "1, 2, 3 al A check"
+  final articulos = <int>[];
   String? grupo;
 
   void cerrar() {
-    if (articulo != null && grupo != null) resultado[articulo] = grupo;
+    final g = grupo;
+    if (g != null) {
+      for (final a in articulos) {
+        resultado[a] = g;
+      }
+    }
+    articulos.clear();
+    grupo = null;
   }
 
   final tokens = limpia.split(' ').where((t) => t.isNotEmpty).toList();
@@ -85,16 +94,14 @@ Map<int, String> interpretar(String frase, List<String> grupos) {
     // "check" cierra la asignación: así "5 check 6 al be" no se junta en 56
     if (_cierres.contains(t)) {
       cerrar();
-      articulo = null;
-      grupo = null;
       continue;
     }
     final n = int.tryParse(t) ?? _numeros[t];
     if (n != null) {
-      cerrar();
-      articulo = n;
-      grupo = null;
-    } else if (articulo != null && voc.containsKey(t)) {
+      // número después de un grupo = empieza otra asignación
+      if (grupo != null) cerrar();
+      articulos.add(n);
+    } else if (articulos.isNotEmpty && voc.containsKey(t)) {
       grupo = voc[t];
     }
   }
