@@ -297,6 +297,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       _avisar('No hay nada que repartir: graba ● o escribe');
       return;
     }
+    // el texto tal cual (sin reglas) queda en Notas guardadas para revisarlo después
+    _notas.currentState?.guardarTexto('Armar', t);
     if (_aplicar(t)) {
       _texto.clear();
       _dictado = '';
@@ -305,8 +307,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
 
   /// Devuelve si todo se entendió.
   bool _aplicar(String frase) {
-    final r = interpretar(frase, _almacen.grupos);
-    final todos = r.asignaciones;
+    final todos = interpretar(frase, _almacen.grupos);
     // sin tope de artículos (crece con lo dictado); solo el 0 o algo absurdo no existe
     final fuera = todos.keys.where((a) => a < 1 || a > 999).toList();
     final validos = Map.of(todos)..removeWhere((a, _) => fuera.contains(a));
@@ -325,20 +326,17 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       });
       _almacen.asignar(validos);
     }
-    if (todos.isEmpty || r.error || fuera.isNotEmpty) _senalarError();
+    if (todos.isEmpty || fuera.isNotEmpty) _senalarError();
     if (todos.isEmpty) {
-      _avisar(r.error
-          ? 'Número después de "al": no se registró. "$frase"'
-          : 'No entendí: "$frase"');
+      _avisar('No entendí: "$frase"');
     } else {
       final ok = validos.entries.map((e) => '${e.key}-${e.value}').join('  ');
       final mal = fuera.isEmpty
           ? ''
           : '\nNo existen: ${fuera.join(', ')}';
-      final omitido = r.error ? '\nUna parte no se registró (número después de "al")' : '';
-      _avisar('$ok$mal$omitido');
+      _avisar('$ok$mal');
     }
-    return !(todos.isEmpty || r.error || fuera.isNotEmpty);
+    return !(todos.isEmpty || fuera.isNotEmpty);
   }
 
   /// Destello rojo + tu-tú: para darse cuenta de la equivocación sin ver el texto.

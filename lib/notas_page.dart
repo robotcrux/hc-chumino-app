@@ -292,6 +292,20 @@ class NotasPageState extends State<NotasPage> {
     );
   }
 
+  /// Armar guarda aquí el texto dictado tal cual, como nota "<prefijo> YYMMDDHHMM".
+  Future<void> guardarTexto(String prefijo, String texto) async {
+    final d = _dir;
+    if (d == null || texto.trim().isEmpty) return;
+    final ahora = DateTime.now();
+    String d2(int n) => n.toString().padLeft(2, '0');
+    final archivo = _libre('$prefijo ${d2(ahora.year % 100)}${d2(ahora.month)}${d2(ahora.day)}'
+        '${d2(ahora.hour)}${d2(ahora.minute)}');
+    await File('${d.path}/$archivo').writeAsString(texto.trim());
+    if (!mounted) return;
+    setState(() => _notas.insert(0, Nota(archivo, ahora, texto.trim())));
+    await _guardarIndice();
+  }
+
   /// ↓ : lo grabado pasa a una nota nueva "Grabación YYMMDDHHMM".
   Future<void> _aNota() async {
     await detener();

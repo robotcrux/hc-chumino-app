@@ -55,8 +55,7 @@ Map<String, String> _vocabulario(List<String> grupos) {
   return voc;
 }
 
-/// [error]: se oyó un número después de "al" (equivocación): esa parte no se registra.
-({Map<int, String> asignaciones, bool error}) interpretar(String frase, List<String> grupos) {
+Map<int, String> interpretar(String frase, List<String> grupos) {
   final voc = _vocabulario(grupos);
   var limpia = sinAcentos(frase)
       // separa "1a" / "2d" pegados
@@ -72,7 +71,6 @@ Map<String, String> _vocabulario(List<String> grupos) {
   final resultado = <int, String>{};
   int? articulo;
   String? grupo;
-  var error = false;
 
   void cerrar() {
     if (articulo != null && grupo != null) resultado[articulo] = grupo;
@@ -83,15 +81,6 @@ Map<String, String> _vocabulario(List<String> grupos) {
     final t = tokens[i];
     final n = int.tryParse(t) ?? _numeros[t];
     if (n != null) {
-      final previo = i > 0 ? tokens[i - 1] : '';
-      if (previo == 'al' || (previo == 'la' && i > 1 && tokens[i - 2] == 'a')) {
-        // después de "al" va un grupo, nunca un número ("1 al 6", "1 al 21 al B"):
-        // es un error; se descarta el número y el artículo que lo traía
-        error = true;
-        articulo = null;
-        grupo = null;
-        continue;
-      }
       cerrar();
       articulo = n;
       grupo = null;
@@ -100,5 +89,5 @@ Map<String, String> _vocabulario(List<String> grupos) {
     }
   }
   cerrar();
-  return (asignaciones: resultado, error: error);
+  return resultado;
 }
