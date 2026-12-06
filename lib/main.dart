@@ -305,6 +305,14 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     }
   }
 
+  /// ✕ de la caja: borra todo lo transcrito; no toca los grupos ya repartidos.
+  Future<void> _borrarTexto() async {
+    if (_continuo) await _pararContinuo();
+    _texto.clear();
+    _dictado = '';
+    setState(() {});
+  }
+
   /// Devuelve si todo se entendió.
   bool _aplicar(String frase) {
     final todos = interpretar(frase, _almacen.grupos);
@@ -510,6 +518,12 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
                     hintText: _continuo ? 'Escuchando…' : 'Graba ● o escribe: 1 a, 2 d, 5 c',
                     isDense: true,
                     border: const OutlineInputBorder(),
+                    // ✕ borra todo lo transcrito (si está grabando, primero para)
+                    suffixIcon: IconButton(
+                      tooltip: 'Borrar texto',
+                      icon: const Icon(Icons.clear),
+                      onPressed: _borrarTexto,
+                    ),
                   ),
                   onSubmitted: (_) => _repartir(),
                 ),
