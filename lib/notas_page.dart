@@ -212,6 +212,34 @@ class NotasPageState extends State<NotasPage> {
     if (!_grabando || widget.voz.isListening) return;
     final tramo = ++_tramo;
     _yaDelTramo = '';
+    // si el tramo anterior no ha terminado de cerrarse (en iPhone tarda cuando no entendió
+    // una palabra), el plugin rechaza abrir sin avisar y aquí se quedaba trabado: vigilar
+    _vigilarArranque(tramo);
+    try {
+      await _listen(tramo);
+    } catch (e) {
+      print('CHUMINO listen falló: $e');
+    }
+  }
+
+  /// A los 800 ms del intento, si el micrófono no quedó abierto, volver a intentar.
+  void _vigilarArranque(int tramo) {
+    Future.delayed(const Duration(milliseconds: 800), () {
+      if (!_grabando || tramo != _tramo || widget.voz.isListening) return;
+      _fallos++;
+      print('CHUMINO no abrió el micrófono, reintento=$_fallos');
+      if (_fallos > 20) {
+        detener();
+        _avisar(_idioma == 'es'
+            ? 'El micrófono no se pudo volver a abrir'
+            : 'Could not reopen the microphone');
+        return;
+      }
+      Future.delayed(Duration(milliseconds: 400 * (1 + _fallos.clamp(0, 6))), _escucharTramo);
+    });
+  }
+
+  Future<void> _listen(int tramo) async {
     await widget.voz.listen(
       listenOptions: SpeechListenOptions(
         localeId: _idioma == 'es' ? 'es_MX' : 'en_US',

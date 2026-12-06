@@ -199,6 +199,27 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
   Future<void> _escucharTramo() async {
     if (!_continuo || _voz.isListening) return;
     final tramo = _tramoArmar;
+    // si el tramo anterior no ha terminado de cerrarse (en iPhone tarda cuando no entendió
+    // una palabra), el plugin rechaza abrir sin avisar y Armar se quedaba trabado: vigilar
+    Future.delayed(const Duration(milliseconds: 800), () {
+      if (!_continuo || tramo != _tramoArmar || _voz.isListening || _reaperturaPendiente) return;
+      _fallosArmar++;
+      print('CHUMINO armar no abrió el micrófono, reintento=$_fallosArmar');
+      if (_fallosArmar > 20) {
+        _pararContinuo();
+        _avisar('El micrófono no se pudo volver a abrir');
+        return;
+      }
+      _reabrirArmar();
+    });
+    try {
+      await _escucharArmar(tramo);
+    } catch (e) {
+      print('CHUMINO armar listen falló: $e');
+    }
+  }
+
+  Future<void> _escucharArmar(int tramo) async {
     await _voz.listen(
       listenOptions: SpeechListenOptions(
         localeId: 'es_MX',
