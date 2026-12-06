@@ -20,4 +20,11 @@ class WidgetChumino {
       await _canal.invokeMethod('microfonoLargo', activo);
     } catch (_) {}
   }
+
+  /// Sonido de error "tu-tú" (nativo, para no mover la sesión de audio del micrófono).
+  static Future<void> tutu() async {
+    try {
+      await _canal.invokeMethod('tutu');
+    } catch (_) {}
+  }
 }

@@ -1,7 +1,10 @@
 package cloud.huitzil.agrupa_paquetes
 
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.view.WindowManager
+import io.flutter.FlutterInjector
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -31,6 +34,27 @@ class MainActivity : FlutterActivity() {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
                     SonidoMic.silenciar(this, activo)
+                    result.success(null)
+                }
+                // tu-tú de error: por el canal de alarma, que no está silenciado por el
+                // micrófono largo y suena aunque el celular esté en silencio
+                "tutu" -> {
+                    try {
+                        val llave = FlutterInjector.instance().flutterLoader()
+                            .getLookupKeyForAsset("assets/sonidos/error.wav")
+                        val fd = assets.openFd(llave)
+                        MediaPlayer().apply {
+                            setAudioAttributes(AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build())
+                            setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
+                            fd.close()
+                            setOnCompletionListener { it.release() }
+                            prepare()
+                            start()
+                        }
+                    } catch (_: Exception) {}
                     result.success(null)
                 }
                 else -> result.notImplemented()

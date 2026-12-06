@@ -55,19 +55,14 @@ Map<String, String> _vocabulario(List<String> grupos) {
   return voc;
 }
 
-Map<int, String> interpretar(String frase, List<String> grupos) {
+/// [error]: se oyó un número después de "al" (equivocación): esa parte no se registra.
+({Map<int, String> asignaciones, bool error}) interpretar(String frase, List<String> grupos) {
   final voc = _vocabulario(grupos);
   var limpia = sinAcentos(frase)
       // separa "1a" / "2d" pegados
       .replaceAllMapped(RegExp(r'(\d)([a-zñ])'), (m) => '${m[1]} ${m[2]}')
       .replaceAllMapped(RegExp(r'([a-zñ])(\d)'), (m) => '${m[1]} ${m[2]}')
       .replaceAll(RegExp(r'[^\w\dñ]+'), ' ');
-  // el iPhone oye "al ce" como "al seis"/"al 6": tras "al", "a la" o "a" un número
-  // no tiene sentido (los artículos van a grupos), así que es la C
-  if (voc.containsKey('ce')) {
-    limpia = limpia.replaceAllMapped(
-        RegExp(r'\b(al|a la|a) (seis|6)\b'), (m) => '${m[1]} ce');
-  }
   // "treinta y cinco" -> 35
   limpia = limpia.replaceAllMapped(
       RegExp(r'\b(treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa) y '
@@ -77,14 +72,26 @@ Map<int, String> interpretar(String frase, List<String> grupos) {
   final resultado = <int, String>{};
   int? articulo;
   String? grupo;
+  var error = false;
 
   void cerrar() {
     if (articulo != null && grupo != null) resultado[articulo] = grupo;
   }
 
-  for (final t in limpia.split(' ').where((t) => t.isNotEmpty)) {
+  final tokens = limpia.split(' ').where((t) => t.isNotEmpty).toList();
+  for (var i = 0; i < tokens.length; i++) {
+    final t = tokens[i];
     final n = int.tryParse(t) ?? _numeros[t];
     if (n != null) {
+      final previo = i > 0 ? tokens[i - 1] : '';
+      if (previo == 'al' || (previo == 'la' && i > 1 && tokens[i - 2] == 'a')) {
+        // después de "al" va un grupo, nunca un número ("1 al 6", "1 al 21 al B"):
+        // es un error; se descarta el número y el artículo que lo traía
+        error = true;
+        articulo = null;
+        grupo = null;
+        continue;
+      }
       cerrar();
       articulo = n;
       grupo = null;
@@ -93,5 +100,5 @@ Map<int, String> interpretar(String frase, List<String> grupos) {
     }
   }
   cerrar();
-  return resultado;
+  return (asignaciones: resultado, error: error);
 }

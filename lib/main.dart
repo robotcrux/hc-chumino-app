@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import 'almacen.dart';
@@ -70,6 +72,9 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
   // lo último que se entendió, lo más nuevo arriba: "1 → D (antes A)"
   final List<({String texto, bool cambio})> _historial = [];
   final _notas = GlobalKey<NotasPageState>();
+  // equivocación en Armar: destello rojo en la pantalla + tu-tú (si el sonido está prendido)
+  bool _destello = false;
+  bool _sonidoError = true;
 
   @override
   void initState() {
@@ -78,6 +83,9 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _iniciarVoz();
     WidgetChumino.actualizar();
+    SharedPreferences.getInstance().then((p) {
+      if (mounted) setState(() => _sonidoError = p.getBool('sonido_error') ?? true);
+    });
   }
 
   @override
@@ -261,7 +269,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
   }
 
   void _aplicar(String frase) {
-    final todos = interpretar(frase, _almacen.grupos);
+    final r = interpretar(frase, _almacen.grupos);
+    final todos = r.asignaciones;
     final fuera = todos.keys.where((a) => a < 1 || a > _almacen.articulos).toList();
     final validos = Map.of(todos)..removeWhere((a, _) => fuera.contains(a));
     if (validos.isNotEmpty) {
@@ -279,15 +288,35 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       });
       _almacen.asignar(validos);
     }
+    if (todos.isEmpty || r.error || fuera.isNotEmpty) _senalarError();
     if (todos.isEmpty) {
-      _avisar('No entendí: "$frase"');
+      _avisar(r.error
+          ? 'Número después de "al": no se registró. "$frase"'
+          : 'No entendí: "$frase"');
     } else {
       final ok = validos.entries.map((e) => '${e.key}-${e.value}').join('  ');
       final mal = fuera.isEmpty
           ? ''
           : '\nNo existen: ${fuera.join(', ')} (máx ${_almacen.articulos})';
-      _avisar('$ok$mal');
+      final omitido = r.error ? '\nUna parte no se registró (número después de "al")' : '';
+      _avisar('$ok$mal$omitido');
     }
+  }
+
+  /// Destello rojo + tu-tú: para darse cuenta de la equivocación sin ver el texto.
+  void _senalarError() {
+    if (_sonidoError) WidgetChumino.tutu();
+    HapticFeedback.heavyImpact();
+    setState(() => _destello = true);
+    Future.delayed(const Duration(milliseconds: 450), () {
+      if (mounted) setState(() => _destello = false);
+    });
+  }
+
+  Future<void> _alternarSonido() async {
+    setState(() => _sonidoError = !_sonidoError);
+    (await SharedPreferences.getInstance()).setBool('sonido_error', _sonidoError);
+    _avisar(_sonidoError ? 'Sonido de error prendido' : 'Sonido de error apagado');
   }
 
   void _avisar(String msg) {
@@ -332,6 +361,11 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
         actions: [
           if (armar) ...[
             IconButton(
+              tooltip: _sonidoError ? 'Apagar sonido de error' : 'Prender sonido de error',
+              icon: Icon(_sonidoError ? Icons.volume_up : Icons.volume_off),
+              onPressed: _alternarSonido,
+            ),
+            IconButton(
               tooltip: 'Limpiar',
               icon: const Icon(Icons.delete_sweep),
               onPressed: _almacen.armado.isEmpty
@@ -358,7 +392,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
           ),
         ],
       ),
-      body: IndexedStack(
+      body: Stack(children: [
+        IndexedStack(
         index: _pestana,
         children: [
           const ChuminoPage(),
@@ -377,6 +412,17 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
           ),
         ],
       ),
+        // destello rojo de equivocación (no estorba a los toques)
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: _destello ? 0.55 : 0,
+              duration: Duration(milliseconds: _destello ? 60 : 380),
+              child: const ColoredBox(color: Colors.red),
+            ),
+          ),
+        ),
+      ]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _pestana,
         onDestinationSelected: (i) => setState(() => _pestana = i),
