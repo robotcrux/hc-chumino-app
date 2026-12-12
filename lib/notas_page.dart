@@ -17,7 +17,9 @@ class Nota {
   String archivo; // sin carpeta, con .txt
   final DateTime creada;
   String texto;
-  Nota(this.archivo, this.creada, this.texto);
+  // true = texto de Armar (sub-pestaña "Ordenamientos"); false = nota de voz
+  final bool orden;
+  Nota(this.archivo, this.creada, this.texto, {this.orden = false});
 
   String get titulo => archivo.endsWith('.txt')
       ? archivo.substring(0, archivo.length - 4)
@@ -79,11 +81,13 @@ class NotasPageState extends State<NotasPage> {
     _dir = dir;
 
     final indice = <String, DateTime>{};
+    final ordenes = <String, bool>{};
     final fi = File('${dir.path}/.indice.json');
     if (await fi.exists()) {
       try {
         for (final e in jsonDecode(await fi.readAsString()) as List) {
           indice[e['archivo'] as String] = DateTime.parse(e['creada'] as String);
+          if (e['orden'] is bool) ordenes[e['archivo'] as String] = e['orden'] as bool;
         }
       } catch (_) {}
     }
@@ -92,7 +96,9 @@ class NotasPageState extends State<NotasPage> {
       if (f is! File || !f.path.endsWith('.txt')) continue;
       final nombre = f.uri.pathSegments.last;
       // un .txt que no está en el índice (copiado a mano) toma la fecha del archivo
-      notas.add(Nota(nombre, indice[nombre] ?? (await f.lastModified()), await f.readAsString()));
+      notas.add(Nota(nombre, indice[nombre] ?? (await f.lastModified()), await f.readAsString(),
+          // las de Armar guardadas antes de esta marca se reconocen por el nombre
+          orden: ordenes[nombre] ?? nombre.startsWith('Armar ')));
     }
     notas.sort((a, b) => b.creada.compareTo(a.creada));
     if (!mounted) return;
@@ -105,7 +111,8 @@ class NotasPageState extends State<NotasPage> {
     final d = _dir;
     if (d == null) return;
     await File('${d.path}/.indice.json').writeAsString(jsonEncode([
-      for (final n in _notas) {'archivo': n.archivo, 'creada': n.creada.toIso8601String()}
+      for (final n in _notas)
+        {'archivo': n.archivo, 'creada': n.creada.toIso8601String(), 'orden': n.orden}
     ]));
   }
 
@@ -302,7 +309,7 @@ class NotasPageState extends State<NotasPage> {
         '${d2(ahora.hour)}${d2(ahora.minute)}');
     await File('${d.path}/$archivo').writeAsString(texto.trim());
     if (!mounted) return;
-    setState(() => _notas.insert(0, Nota(archivo, ahora, texto.trim())));
+    setState(() => _notas.insert(0, Nota(archivo, ahora, texto.trim(), orden: true)));
     await _guardarIndice();
   }
 
@@ -512,17 +519,47 @@ class NotasPageState extends State<NotasPage> {
     );
   }
 
-  /// Pestaña "Notas guardadas": de la más nueva a la más vieja.
+  /// Pestaña "Notas guardadas": dos sub-pestañas, "Notas de voz" (abre primero) y
+  /// "Ordenamientos" (lo dictado en Armar); de la más nueva a la más vieja.
   Widget _guardadas(bool es) {
-    if (_notas.isEmpty) {
-      return Center(
-          child: Text(es ? 'Todavía no hay notas guardadas.' : 'No saved notes yet.',
-              style: const TextStyle(color: Colors.black54)));
+    final voz = _notas.where((n) => !n.orden).toList();
+    final ordenes = _notas.where((n) => n.orden).toList();
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        children: [
+          TabBar(
+            labelColor: Tema.tinta,
+            unselectedLabelColor: Colors.black45,
+            indicatorColor: Tema.amarillo,
+            indicatorSize: TabBarIndicatorSize.label,
+            labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+            unselectedLabelStyle: const TextStyle(fontSize: 13),
+            tabs: [
+              Tab(height: 36, text: '${es ? 'Notas de voz' : 'Voice notes'} (${voz.length})'),
+              Tab(height: 36, text: '${es ? 'Ordenamientos' : 'Sortings'} (${ordenes.length})'),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(children: [
+              _listaNotas(voz, es ? 'Todavía no hay notas de voz.' : 'No voice notes yet.', es),
+              _listaNotas(ordenes,
+                  es ? 'Todavía no hay ordenamientos.' : 'No sortings yet.', es),
+            ]),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _listaNotas(List<Nota> notas, String vacio, bool es) {
+    if (notas.isEmpty) {
+      return Center(child: Text(vacio, style: const TextStyle(color: Colors.black54)));
     }
     return ListView.builder(
       padding: const EdgeInsets.all(12),
-      itemCount: _notas.length,
-      itemBuilder: (_, i) => _tarjeta(_notas[i], es),
+      itemCount: notas.length,
+      itemBuilder: (_, i) => _tarjeta(notas[i], es),
     );
   }
 
