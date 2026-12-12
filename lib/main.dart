@@ -93,8 +93,11 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState estado) {
     // en el widget pudieron cambiar grupos, artículos o el armado
     if (estado == AppLifecycleState.resumed) _almacen.recargar();
-    // fuera de la app Android deja de escuchar: se apaga y se regresa el sonido
-    if (estado == AppLifecycleState.paused && _continuo) _pararContinuo();
+    // fuera de la app Android deja de escuchar: se apaga y se regresa el sonido.
+    // En iOS sigue grabando con la pantalla bloqueada (UIBackgroundModes audio).
+    if (estado == AppLifecycleState.paused && _continuo && !Platform.isIOS) {
+      _pararContinuo();
+    }
   }
 
   Future<void> _pararContinuo() async {
